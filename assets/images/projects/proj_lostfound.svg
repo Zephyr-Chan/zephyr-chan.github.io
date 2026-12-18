@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" width="480" height="300">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f2efe9"/>
+    </linearGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.9" fill="#5a7a6e" opacity="0.13"/>
+    </pattern>
+  </defs>
+  <rect width="480" height="300" fill="url(#g)"/>
+  <rect width="480" height="300" fill="url(#dots)"/>
+  <g transform="translate(240 132) scale(1.5)"><g stroke="#5a7a6e" stroke-width="1.2" fill="none" opacity="0.9">
+      <rect x="-26" y="-22" width="52" height="44" rx="4"/>
+      <path d="M-16,-11 h26 M-16,0 h20 M-16,11 h14"/>
+      <circle cx="-21" cy="-11" r="2.2" fill="#5a7a6e"/><circle cx="-21" cy="0" r="2.2" fill="#5a7a6e"/><circle cx="-21" cy="11" r="2.2" fill="#5a7a6e"/></g></g>
+  <text x="240" y="252" text-anchor="middle" font-family="Georgia, serif" font-size="19"
+        font-weight="600" fill="#5a7a6e" letter-spacing="0.5">Lost & Found</text>
+  <text x="240" y="274" text-anchor="middle" font-family="Consolas, monospace" font-size="12"
+        fill="#999999" letter-spacing="1.2">SPRING BOOT</text>
+  <rect x="0" y="0" width="480" height="4" fill="#2d4a6b" opacity="0.55"/>
+</svg>
