@@ -1012,58 +1012,66 @@ details > .details-content {
    Visitor Map — SVG 世界地图
    ============================================ */
 .visitor-map-card {
+  --vm-stroke: #3b82f6;
+  --vm-fill: #3b82f6;
   background: var(--bg-card);
   border: 1px solid var(--border-light);
   border-radius: var(--card-radius);
   padding: 1.2rem;
 }
 
+[data-theme="dark"] .visitor-map-card {
+  --vm-stroke: #6b9fd8;
+  --vm-fill: #6b9fd8;
+}
+
 .visitor-map-svg {
   width: 100%;
   height: auto;
   display: block;
-  border-radius: calc(var(--card-radius) - 2px);
-  overflow: visible;
 }
 
-.vm-grid line {
-  stroke: var(--border-color);
-  stroke-width: 0.15;
-  opacity: 0.55;
-}
-
-.vm-land {
-  fill: var(--accent);
-  fill-opacity: 0.13;
-  stroke: var(--accent);
-  stroke-opacity: 0.45;
-  stroke-width: 0.18;
+.vm-country {
+  fill: var(--vm-fill);
+  fill-opacity: 0;
+  stroke: var(--vm-stroke);
+  stroke-width: 0.75;
   stroke-linejoin: round;
+  transition: fill-opacity 0.25s ease;
+  cursor: default;
 }
 
-.vm-bubble-dot {
-  fill: var(--accent);
-  fill-opacity: 0.9;
-  stroke: var(--bg-card);
-  stroke-width: 0.35;
-  cursor: pointer;
+.vm-country-active {
+  fill-opacity: var(--vm-fill-opacity, 0.4);
 }
 
-.vm-bubble-glow {
-  fill: var(--accent);
-  fill-opacity: 0.14;
-  animation: vm-pulse 3s ease-out infinite;
-  transform-origin: center;
+.vm-country:hover {
+  fill-opacity: 0.58;
 }
 
-@keyframes vm-pulse {
-  0%   { opacity: 0.85; transform: scale(0.7); }
-  70%  { opacity: 0;    transform: scale(1.35); }
-  100% { opacity: 0;    transform: scale(1.35); }
+.vm-legend-scale {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+  margin-bottom: 0.8rem;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vm-bubble-glow { animation: none; }
+.vm-scale-swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.vm-scale-swatches b {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  background: var(--vm-fill);
+  fill-opacity: var(--vm-fill-opacity);
+  opacity: var(--vm-fill-opacity);
+  border: 1px solid var(--vm-stroke);
+  border-radius: 1px;
 }
 
 .visitor-map-legend {

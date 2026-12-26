@@ -378,6 +378,12 @@ const VisitorTracker = {
   },
 
   _countryName(code, lang) {
+    const regionNames = {
+      HK: ['中国香港', 'Hong Kong, China'],
+      MO: ['中国澳门', 'Macao, China'],
+      TW: ['中国台湾', 'Taiwan, China'],
+    };
+    if (regionNames[code]) return regionNames[code][lang === 'zh' ? 0 : 1];
     try {
       const dn = new Intl.DisplayNames([lang === 'zh' ? 'zh-CN' : 'en'], { type: 'region' });
       return dn.of(code) || code;
@@ -387,7 +393,7 @@ const VisitorTracker = {
   },
 
   _flagEmoji(code) {
-    if (!code || code.length !== 2) return '';
+    if (!code || code.length !== 2 || ['HK', 'MO', 'TW'].includes(code)) return '';
     return String.fromCodePoint(
       ...code.toUpperCase().split('').map(c => 0x1F1E6 + c.charCodeAt(0) - 65)
     );
@@ -459,7 +465,7 @@ const VisitorTracker = {
   },
 
   /**
-   * 渲染访客来源地图（内嵌 SVG 世界地图 + 国家计数气泡）
+   * 渲染访客来源地图（精细国界 SVG，按国家高亮填充）
    * @param {string} elementId - 目标元素ID
    * @param {string} lang - 'en' | 'zh'
    */
@@ -469,51 +475,22 @@ const VisitorTracker = {
 
     const zh = lang === 'zh';
     const countries = await this.getCountryStats();
-
-    if (!countries.length) {
-      el.innerHTML = `
-        <div class="visitor-map-empty">
-          <i class="fas fa-map-marked-alt"></i>
-          <p>${zh ? '还没有访客位置数据，稍后再来看看吧。' : 'No visitor location data yet — check back soon.'}</p>
-        </div>`;
-      return;
-    }
-
-    const max = countries[0].value;
+    const countryPaths = window.WORLD_MAP_COUNTRIES || [];
+    const viewBox = window.WORLD_MAP_VIEWBOX || '0 0 1000 470';
+    const countMap = Object.fromEntries(countries.map(c => [c.code, c.value]));
+    const max = countries.length ? countries[0].value : 1;
     const total = countries.reduce((sum, c) => sum + c.value, 0);
 
-    // 已收录国家的地理坐标（经度, 纬度）
-    const coords = {
-      CN: [104, 35], HK: [114.1, 22.3], MO: [113.5, 22.2], TW: [121, 23.7],
-      US: [-98, 39], GB: [-2, 54], JP: [138, 36], KR: [128, 36],
-      SG: [104, 1.3], MY: [102, 4], TH: [101, 15], VN: [108, 14],
-      PH: [122, 12], ID: [113, -2], IN: [79, 22], AU: [134, -25],
-      NZ: [174, -41], CA: [-106, 56], DE: [10, 51], FR: [2, 46],
-      NL: [5.5, 52], CH: [8, 46.8], SE: [15, 62], IT: [12.5, 42.8],
-      ES: [-4, 40], PL: [19, 52], RU: [90, 61], TR: [35, 39],
-      AE: [54, 24], SA: [45, 24], EG: [30, 27], ZA: [25, -29],
-      NG: [8, 9], BR: [-51, -10], AR: [-64, -34], MX: [-102, 23],
-      IE: [-8, 53], FI: [26, 64], NO: [8, 61], DK: [10, 56],
-    };
-
-    // 等距圆柱投影 → 200x100 视图坐标
-    const project = (lon, lat) => [((lon + 180) / 360) * 200, ((90 - lat) / 180) * 100];
-
-    const bubbles = countries
-      .filter(c => coords[c.code])
-      .map(c => {
-        const [lon, lat] = coords[c.code];
-        const [x, y] = project(lon, lat);
-        const r = 1.2 + 3.2 * Math.sqrt(c.value / max);
-        const label = `${this._flagEmoji(c.code)} ${this._countryName(c.code, lang)}: ${c.value}`;
-        return `
-          <g class="vm-bubble" transform="translate(${x.toFixed(2)} ${y.toFixed(2)})">
-            <circle r="${(r * 2.1).toFixed(2)}" class="vm-bubble-glow"></circle>
-            <circle r="${r.toFixed(2)}" class="vm-bubble-dot">
-              <title>${label}</title>
-            </circle>
-          </g>`;
-      }).join('');
+    // 逐国绘制国界；有访客的国家按访问量深浅填充
+    const paths = countryPaths.map(c => {
+      const n = countMap[c.code] || 0;
+      const active = n > 0;
+      const opacity = active ? (0.18 + 0.32 * Math.sqrt(n / max)).toFixed(2) : '0';
+      const title = active
+        ? `${this._flagEmoji(c.code)} ${this._countryName(c.code, lang)}: ${n}`
+        : this._countryName(c.code, lang);
+      return `<path class="vm-country${active ? ' vm-country-active' : ''}" data-code="${c.code}" d="${c.d}" style="--vm-fill-opacity:${opacity}"><title>${title}</title></path>`;
+    }).join('');
 
     const legend = countries.slice(0, 12).map(c => `
       <div class="vm-legend-item">
@@ -525,29 +502,22 @@ const VisitorTracker = {
 
     el.innerHTML = `
       <div class="visitor-map-card">
-        <svg class="visitor-map-svg" viewBox="0 0 200 100" role="img"
+        <svg class="visitor-map-svg" viewBox="${viewBox}" role="img"
              aria-label="${zh ? '访客来源地图' : 'Visitor origin map'}">
-          <defs>
-            <linearGradient id="vm-land-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" class="vm-grad-a"></stop>
-              <stop offset="100%" class="vm-grad-b"></stop>
-            </linearGradient>
-          </defs>
-          <!-- 经纬网 -->
-          <g class="vm-grid">
-            ${[0, 25, 50, 75, 100, 125, 150, 175].map(x => `<line x1="${x}" y1="0" x2="${x}" y2="100"></line>`).join('')}
-            ${[20, 40, 60, 80].map(y => `<line x1="0" y1="${y}" x2="200" y2="${y}"></line>`).join('')}
-          </g>
-          <!-- 陆地轮廓 -->
-          <path class="vm-land" d="${window.WORLD_LAND_PATH || ''}"></path>
-          <!-- 访客气泡 -->
-          ${bubbles}
+          <g class="vm-countries">${paths}</g>
         </svg>
         <div class="visitor-map-legend">
           <div class="vm-legend-head">
             ${zh ? `共 ${total} 位访客来自 ${countries.length} 个国家/地区` : `${total} visitors from ${countries.length} countries/regions`}
           </div>
-          <div class="vm-legend-list">${legend}</div>
+          <div class="vm-legend-scale">
+            <span>${zh ? '访客较少' : 'Fewer'}</span>
+            <i class="vm-scale-swatches">
+              <b style="--vm-fill-opacity:0.25"></b><b style="--vm-fill-opacity:0.45"></b><b style="--vm-fill-opacity:0.65"></b><b style="--vm-fill-opacity:0.85"></b>
+            </i>
+            <span>${zh ? '较多' : 'More'}</span>
+          </div>
+          ${legend ? `<div class="vm-legend-list">${legend}</div>` : ''}
         </div>
       </div>
       <p class="visitor-map-note">
