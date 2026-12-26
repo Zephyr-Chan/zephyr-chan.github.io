@@ -19,8 +19,12 @@
  *   pv-all                           全站浏览量（每次页面加载 +1）
  *   uv-all                           全站独立访客（localStorage 全站去重后 +1）
  *   duration-all                     全站累计活跃分钟（每分钟 +1）
- *   pv-homepage / pv-cv / ...        单页浏览量
+ *   pv-homepage / pv-cv / ...        单页浏览量（热门页面排行）
+ *   pv-day-YYYY-MM-DD                当日浏览量（访客本地日期）
+ *   uv-day-YYYY-MM-DD                当日独立访客（localStorage 全站去重后 +1）
  *   geo-all-CN / geo-all-JP / ...    全站按国家的访客数（country.is 识别，每浏览器仅 +1）
+ *   traffic-dow-0..6                 按星期几的独立访客数（0=周日）
+ *   traffic-hour-0..23               按小时段的独立访客数（本地时间）
  *
  * 国家维度读取：abacus 不支持枚举 key，因此固定探测一组高频国家码，
  * 保证所有访客看到的是同一份聚合数据（不依赖各自浏览器的历史记录）。
@@ -36,12 +40,27 @@ const VisitorTracker = {
 
   SESSION_KEY: 'vt_session_v3',
   UV_SITE_KEY: 'vt_uv_site_v3',     // 全站独立访客去重标记
+  UV_DAY_KEY: 'vt_uv_day_v3',       // 当日独立访客去重标记（存 YYYY-MM-DD）
   GEO_KEY: 'vt_geo_v3',
   GEO_CACHE_KEY: 'vt_geo_cache_v3', // 跨页面共享的国家统计缓存
+  TRAFFIC_KEY: 'vt_traffic_v3',         // 活跃时段上报去重
+  TRAFFIC_CACHE_KEY: 'vt_traffic_cache_v3',
+  DETAIL_CACHE_KEY: 'vt_detail_cache_v3', // 热门页面 / 今日数据缓存
 
   HEARTBEAT_INTERVAL: 60000, // 每 60 秒上报 1 分钟活跃时长
   REQUEST_TIMEOUT: 8000,
   GEO_CACHE_TTL: 300000,     // 国家统计缓存 5 分钟
+  TRAFFIC_CACHE_TTL: 300000, // 活跃时段缓存 5 分钟
+  DETAIL_CACHE_TTL: 300000,  // 详情面板缓存 5 分钟
+
+  // 页面标识 → 展示名称
+  PAGE_LABELS: [
+    { key: 'homepage', en: 'Home', zh: '首页' },
+    { key: 'cv', en: 'CV / Resume', zh: '简历' },
+    { key: 'algorithms', en: 'Algorithms', zh: '算法笔记' },
+    { key: 'resources', en: 'Resources', zh: '资源' },
+    { key: 'social', en: 'Social', zh: '社交' },
+  ],
 
   // 固定探测的高频国家/地区码（保证所有访客看到同一份聚合地图，不受本地缓存影响）
   COUNTRY_CODES: [
@@ -77,24 +96,41 @@ const VisitorTracker = {
   },
 
   /**
-   * 带超时的 fetch；遇到限流（返回 HTML 而非 JSON）时等待一次再重试
+   * 带超时的 fetch；遇到限流时按服务端提示等待后重试一次
+   * 注意：Abacus 限流可能返回 JSON {"error":"Too many requests. Try again in Xs"}
+   * 也可能返回 HTML 错误页，两种情况都要处理，否则会被误读成计数 0。
    */
   async _fetch(url, retry = true) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT);
     try {
       const resp = await fetch(url, { method: 'GET', mode: 'cors', signal: controller.signal });
-      if (!resp.ok) return null;
-      // 服务异常或限流时可能返回 HTML 错误页，需防御性解析
-      const text = await resp.text();
-      if (!text.trim().startsWith('{')) {
-        if (retry && resp.status === 429) {
-          await new Promise(r => setTimeout(r, 1200));
+      if (!resp.ok) {
+        if (retry && (resp.status === 429 || resp.status >= 500)) {
+          await new Promise(r => setTimeout(r, 2500));
           return this._fetch(url, false);
         }
         return null;
       }
-      return JSON.parse(text);
+      const text = await resp.text();
+      if (!text.trim().startsWith('{')) {
+        if (retry) {
+          await new Promise(r => setTimeout(r, 1500));
+          return this._fetch(url, false);
+        }
+        return null;
+      }
+      const data = JSON.parse(text);
+      if (data && typeof data.error === 'string') {
+        const m = data.error.match(/Try again in ([\d.]+)s/i);
+        const wait = m ? Math.min(11000, Math.ceil(parseFloat(m[1]) * 1000) + 200) : 1500;
+        if (retry) {
+          await new Promise(r => setTimeout(r, wait));
+          return this._fetch(url, false);
+        }
+        return null;
+      }
+      return data;
     } catch (e) {
       return null;
     } finally {
@@ -186,6 +222,7 @@ const VisitorTracker = {
     // 严格串行上报，避免触发 abacus 限流
     await this.trackVisit();   // 浏览量 + 全站独立访客
     await this.trackGeo();     // 国家 +1（每浏览器一次）
+    await this.trackTraffic(); // 活跃时段 +1（每浏览器一次）
     this.startActivityTracking();
     this.setupUnloadHandler();
   },
@@ -195,9 +232,12 @@ const VisitorTracker = {
    * 说明：abacus 限流 30 次/10 秒，故此处严格串行，页面加载仅 2~3 次请求。
    */
   async trackVisit() {
-    // 1) 浏览量（全站 + 单页）
+    const today = this._todayKey();
+
+    // 1) 浏览量（全站 + 单页 + 当日）
     await this.hit('pv-all');
     await this.hit(`pv-${this.pageKey}`);
+    await this.hit(`pv-day-${today}`);
 
     // 2) 全站独立访客（localStorage 全站去重，浏览多个页面只算 1 人）
     let isNewVisitor = false;
@@ -212,6 +252,20 @@ const VisitorTracker = {
     }
     if (isNewVisitor) {
       await this.hit('uv-all');
+    }
+
+    // 3) 当日独立访客（每天每浏览器仅 +1）
+    let isNewToday = false;
+    try {
+      if (localStorage.getItem(this.UV_DAY_KEY) !== today) {
+        isNewToday = true;
+        localStorage.setItem(this.UV_DAY_KEY, today);
+      }
+    } catch (e) {
+      isNewToday = true;
+    }
+    if (isNewToday) {
+      await this.hit(`uv-day-${today}`);
     }
   },
 
@@ -241,6 +295,146 @@ const VisitorTracker = {
 
     // 全站国家计数 +1（每浏览器仅一次）
     await this.hit(`geo-all-${country}`);
+  },
+
+  /**
+   * 上报访客活跃时段（星期几 + 小时段），每浏览器仅一次
+   */
+  async trackTraffic() {
+    let reported = false;
+    try {
+      reported = localStorage.getItem(this.TRAFFIC_KEY) === '1';
+    } catch (e) { /* 忽略 */ }
+    if (reported) return;
+
+    const now = new Date();
+    await this.hit(`traffic-dow-${now.getDay()}`);
+    await this.hit(`traffic-hour-${now.getHours()}`);
+    try {
+      localStorage.setItem(this.TRAFFIC_KEY, '1');
+    } catch (e) { /* 忽略 */ }
+  },
+
+  /**
+   * 读取活跃时段聚合数据（31 个 key，串行 + 缓存）
+   */
+  async getTrafficStats(force = false) {
+    if (!force) {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(this.TRAFFIC_CACHE_KEY) || 'null');
+        if (cached && Date.now() - cached.ts < this.TRAFFIC_CACHE_TTL) return cached.data;
+      } catch (e) { /* 忽略 */ }
+    }
+    const dowKeys = Array.from({ length: 7 }, (_, i) => `traffic-dow-${i}`);
+    const hourKeys = Array.from({ length: 24 }, (_, i) => `traffic-hour-${i}`);
+    const values = await this.getSequential([...dowKeys, ...hourKeys]);
+    const data = {
+      dow: dowKeys.map(k => values[k] || 0),
+      hour: hourKeys.map(k => values[k] || 0),
+    };
+    try {
+      sessionStorage.setItem(this.TRAFFIC_CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
+    } catch (e) { /* 忽略 */ }
+    return data;
+  },
+
+  /**
+   * 读取热门页面与当日数据（单页 PV + 今日 PV/UV，串行 + 缓存）
+   */
+  async getDashboardDetails(force = false) {
+    const today = this._todayKey();
+    const cacheKey = `${this.DETAIL_CACHE_KEY}-${today}`;
+    if (!force) {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
+        if (cached && Date.now() - cached.ts < this.DETAIL_CACHE_TTL) return cached.data;
+      } catch (e) { /* 忽略 */ }
+    }
+    const keys = [
+      ...this.PAGE_LABELS.map(p => `pv-${p.key}`),
+      `pv-day-${today}`,
+      `uv-day-${today}`,
+    ];
+    const values = await this.getSequential(keys);
+    const data = {
+      pages: this.PAGE_LABELS.map(p => ({ ...p, value: values[`pv-${p.key}`] || 0 }))
+        .sort((a, b) => b.value - a.value),
+      todayViews: values[`pv-day-${today}`] || 0,
+      todayVisitors: values[`uv-day-${today}`] || 0,
+    };
+    try {
+      sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data }));
+    } catch (e) { /* 忽略 */ }
+    return data;
+  },
+
+  /**
+   * 渲染热门页面排行
+   */
+  async renderDetails(elementId, lang = 'en') {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    const zh = lang === 'zh';
+    const { pages, todayViews, todayVisitors } = await this.getDashboardDetails();
+    const top = pages.filter(p => p.value > 0).slice(0, 5);
+    const max = top.length ? top[0].value : 1;
+    const rows = top.map(p => `
+      <div class="vp-row">
+        <span class="vp-name">${zh ? p.zh : p.en}</span>
+        <span class="vp-bar"><span style="width:${Math.max(6, (p.value / max) * 100)}%"></span></span>
+        <span class="vp-count">${p.value.toLocaleString()}</span>
+      </div>
+    `).join('');
+
+    el.innerHTML = `
+      <div class="vp-head">
+        <span class="vp-title">${zh ? '热门页面' : 'Popular Pages'}</span>
+        <span class="vp-today">${zh ? `今日 ${todayViews} 浏览 · ${todayVisitors} 访客` : `Today: ${todayViews} views · ${todayVisitors} visitors`}</span>
+      </div>
+      ${rows || `<p class="vp-empty">${zh ? '暂无页面数据' : 'No page data yet'}</p>`}
+    `;
+  },
+
+  /**
+   * 渲染周 × 小时活跃热力图（与 Umami Traffic 视图同构）
+   */
+  async renderTraffic(elementId, lang = 'en') {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    const zh = lang === 'zh';
+    const { dow, hour } = await this.getTrafficStats();
+    const dayNames = zh
+      ? ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+      : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    const cells = [];
+    for (let d = 0; d < 7; d++) {
+      cells.push(`<span class="vt-day">${dayNames[d]}</span>`);
+      for (let h = 0; h < 24; h++) {
+        // 用星期与时段边际计数的共同强度着色，不伪造联合分布人数
+        const v = Math.min(dow[d], hour[h]);
+        const level = v === 0 ? 0 : v === 1 ? 1 : v <= 3 ? 2 : v <= 6 ? 3 : 4;
+        const hh = `${h}:00`;
+        const tip = zh
+          ? `${dayNames[d]} ${hh} · 当日 ${dow[d]} 人 / 该时段累计 ${hour[h]} 人`
+          : `${dayNames[d]} ${hh} · ${dow[d]} on this day / ${hour[h]} in this hour`;
+        cells.push(`<span class="vt-cell vt-l${level}" title="${tip}" aria-label="${tip}"></span>`);
+      }
+    }
+
+    el.innerHTML = `
+      <div class="vt-head">
+        <span class="vt-title">${zh ? '访客活跃时段' : 'Traffic Rhythm'}</span>
+        <span class="vt-legend">
+          <span>${zh ? '低' : 'Low'}</span>
+          <i class="vt-l0"></i><i class="vt-l1"></i><i class="vt-l2"></i><i class="vt-l3"></i><i class="vt-l4"></i>
+          <span>${zh ? '高' : 'High'}</span>
+        </span>
+      </div>
+      <div class="vt-grid">${cells.join('')}</div>
+      <div class="vt-axis"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div>
+      <p class="vt-note">${zh ? '按星期与小时聚合的匿名活跃度' : 'Anonymous activity aggregated by day of week and hour of day'}</p>
+    `;
   },
 
   /**
@@ -426,42 +620,70 @@ const VisitorTracker = {
       </span>
     `).join('');
 
+    const shareUrl = window.PUBLIC_ANALYTICS && window.PUBLIC_ANALYTICS.umamiShareUrl;
+    const sharePanel = shareUrl && /^https:\/\//.test(shareUrl) ? `
+      <details class="visitor-share-panel">
+        <summary>${zh ? '查看完整公开数据看板 (Umami)' : 'Open full public analytics board (Umami)'}</summary>
+        <iframe src="${shareUrl}" loading="lazy" title="Umami Public Analytics"
+                referrerpolicy="no-referrer-when-downgrade"></iframe>
+      </details>
+    ` : '';
+
     el.innerHTML = `
-      <div class="visitor-stats-grid">
-        <div class="visitor-stat-item">
-          <div class="visitor-stat-icon"><i class="fas fa-eye"></i></div>
-          <div class="visitor-stat-value">${views.toLocaleString()}</div>
-          <div class="visitor-stat-label">${zh ? '总浏览量' : 'Total Views'}</div>
-        </div>
-        <div class="visitor-stat-item">
-          <div class="visitor-stat-icon"><i class="fas fa-user-group"></i></div>
-          <div class="visitor-stat-value">${visitors.toLocaleString()}</div>
-          <div class="visitor-stat-label">${zh ? '独立访客' : 'Unique Visitors'}</div>
-        </div>
-        <div class="visitor-stat-item">
-          <div class="visitor-stat-icon"><i class="fas fa-clock"></i></div>
-          <div class="visitor-stat-value">${this.formatDuration(duration)}</div>
-          <div class="visitor-stat-label">${zh ? '累计停留时长' : 'Total Time'}</div>
-        </div>
-        <div class="visitor-stat-item">
-          <div class="visitor-stat-icon"><i class="fas fa-chart-line"></i></div>
-          <div class="visitor-stat-value">${avgTime} min</div>
-          <div class="visitor-stat-label">${zh ? '人均停留' : 'Avg / Visitor'}</div>
-        </div>
-      </div>
-      ${countries.length ? `
-        <div class="visitor-country-panel">
-          <div class="visitor-country-title">
-            <i class="fas fa-globe"></i>
-            ${zh ? `访客来源（${countries.length} 个国家/地区）` : `Visitor Origins (${countries.length} countries/regions)`}
+      <div class="visitor-dashboard">
+        <div class="visitor-kpi-row">
+          <div class="visitor-kpi">
+            <i class="fas fa-eye" aria-hidden="true"></i>
+            <div><div class="visitor-kpi-value">${views.toLocaleString()}</div>
+            <div class="visitor-kpi-label">${zh ? '总浏览量' : 'Total Views'}</div></div>
           </div>
-          <div class="visitor-country-list">${topCountries}</div>
+          <div class="visitor-kpi">
+            <i class="fas fa-user-group" aria-hidden="true"></i>
+            <div><div class="visitor-kpi-value">${visitors.toLocaleString()}</div>
+            <div class="visitor-kpi-label">${zh ? '独立访客' : 'Unique Visitors'}</div></div>
+          </div>
+          <div class="visitor-kpi">
+            <i class="fas fa-clock" aria-hidden="true"></i>
+            <div><div class="visitor-kpi-value">${this.formatDuration(duration)}</div>
+            <div class="visitor-kpi-label">${zh ? '累计停留' : 'Total Time'}</div></div>
+          </div>
+          <div class="visitor-kpi">
+            <i class="fas fa-chart-line" aria-hidden="true"></i>
+            <div><div class="visitor-kpi-value">${avgTime} min</div>
+            <div class="visitor-kpi-label">${zh ? '人均停留' : 'Avg / Visitor'}</div></div>
+          </div>
         </div>
-      ` : ''}
-      <p class="visitor-stats-note">
-        ${zh ? '由 Abacus 匿名聚合计数 · 每 60 秒上报一次活跃时长 · 不记录个人信息' : 'Anonymous aggregate counters via Abacus · active time reported every 60s · no personal data'}
-      </p>
+        <div class="visitor-dashboard-body">
+          <div class="visitor-traffic" id="visitor-traffic-grid">
+            <span class="vt-loading">${zh ? '加载活跃时段…' : 'Loading traffic…'}</span>
+          </div>
+          <div class="visitor-side">
+            <div class="visitor-details" id="visitor-details-panel">
+              <span class="vt-loading">${zh ? '加载页面数据…' : 'Loading page data…'}</span>
+            </div>
+            ${countries.length ? `
+              <div class="visitor-country-panel">
+                <div class="visitor-country-title">
+                  <i class="fas fa-globe"></i>
+                  ${zh ? `访客来源 · ${countries.length} 个国家/地区` : `Visitor Origins · ${countries.length} regions`}
+                </div>
+                <div class="visitor-country-list">${topCountries}</div>
+              </div>
+            ` : ''}
+            <p class="visitor-stats-note">
+              ${zh ? 'Abacus 匿名聚合计数 · 不记录个人信息' : 'Anonymous aggregate counters via Abacus · no personal data'}
+            </p>
+          </div>
+        </div>
+        ${sharePanel}
+      </div>
     `;
+
+    // 分批加载，避开 abacus 30 次/10 秒限流：先详情（7 key），再热力图（31 key）
+    setTimeout(async () => {
+      await this.renderDetails('visitor-details-panel', lang);
+      setTimeout(() => this.renderTraffic('visitor-traffic-grid', lang), 2600);
+    }, 1200);
   },
 
   /**

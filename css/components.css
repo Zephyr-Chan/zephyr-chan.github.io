@@ -1009,6 +1009,299 @@ details > .details-content {
 }
 
 /* ============================================
+   Visitor Dashboard — compact KPI + traffic heatmap
+   ============================================ */
+.visitor-dashboard {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--card-radius);
+  padding: 1rem 1.25rem 1.1rem;
+  box-shadow: var(--shadow-xs);
+}
+
+.visitor-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+
+.visitor-kpi {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.35rem 0.7rem;
+  border-right: 1px solid var(--border-light);
+}
+
+.visitor-kpi:last-child { border-right: 0; }
+
+.visitor-kpi > i {
+  font-size: 0.95rem;
+  color: var(--accent);
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.visitor-kpi-value {
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.visitor-kpi-label {
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+  margin-top: 0.1rem;
+}
+
+.visitor-dashboard-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
+  gap: 1.4rem;
+  margin-top: 0.9rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-light);
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .visitor-kpi-row { grid-template-columns: repeat(2, 1fr); gap: 0.75rem 0; }
+  .visitor-kpi:nth-child(2) { border-right: 0; }
+  .visitor-dashboard-body { grid-template-columns: 1fr; gap: 1rem; }
+}
+
+.visitor-traffic {
+  min-width: 0;
+  --vt-base: rgba(45, 74, 107, 0.09);
+  --vt-1: rgba(45, 74, 107, 0.25);
+  --vt-2: rgba(45, 74, 107, 0.45);
+  --vt-3: rgba(45, 74, 107, 0.68);
+  --vt-4: rgba(45, 74, 107, 0.9);
+}
+
+[data-theme="dark"] .visitor-traffic {
+  --vt-base: rgba(107, 159, 216, 0.1);
+  --vt-1: rgba(107, 159, 216, 0.28);
+  --vt-2: rgba(107, 159, 216, 0.48);
+  --vt-3: rgba(107, 159, 216, 0.72);
+  --vt-4: rgba(107, 159, 216, 0.95);
+}
+
+.vt-loading {
+  display: block;
+  padding: 2rem 0;
+  text-align: center;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.vt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.vt-title {
+  font-family: var(--font-mono);
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.vt-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+}
+
+.vt-legend span:first-child { margin-right: 0.2rem; }
+.vt-legend span:last-child { margin-left: 0.2rem; }
+
+.vt-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.vt-grid {
+  display: grid;
+  grid-template-columns: 2rem repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  align-items: center;
+}
+
+.vt-day {
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.vt-cell {
+  display: block;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--vt-base);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.vt-cell:hover {
+  transform: scaleY(1.25);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.vt-l0 { background: var(--vt-base); }
+.vt-l1 { background: var(--vt-1); }
+.vt-l2 { background: var(--vt-2); }
+.vt-l3 { background: var(--vt-3); }
+.vt-l4 { background: var(--vt-4); }
+
+.vt-axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 0.4rem 0 0 2rem;
+  font-family: var(--font-mono);
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+}
+
+.vt-note {
+  margin: 0.55rem 0 0;
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+  opacity: 0.8;
+}
+
+.visitor-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.visitor-dashboard .visitor-country-panel {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.visitor-dashboard .visitor-stats-note {
+  margin: 0;
+  text-align: left;
+}
+
+/* 热门页面排行 + 当日数据 */
+.visitor-details {
+  min-width: 0;
+}
+
+.vp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.6rem;
+  margin-bottom: 0.55rem;
+}
+
+.vp-title {
+  font-family: var(--font-mono);
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.vp-today,
+.vp-empty {
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+}
+
+.vp-row {
+  display: grid;
+  grid-template-columns: 5.6rem minmax(0, 1fr) 2.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.vp-name {
+  font-size: var(--fs-tag);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vp-bar {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--vt-base);
+  overflow: hidden;
+}
+
+.vp-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0.75;
+}
+
+.vp-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-tag);
+  color: var(--text-tertiary);
+  text-align: right;
+}
+
+/* 可选 Umami 公开看板 */
+.visitor-share-panel {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-light);
+}
+
+.visitor-share-panel summary {
+  cursor: pointer;
+  font-size: var(--fs-meta);
+  color: var(--accent);
+  font-weight: 500;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.visitor-share-panel summary::-webkit-details-marker { display: none; }
+.visitor-share-panel summary::before { content: '+'; font-family: var(--font-mono); }
+.visitor-share-panel[open] summary::before { content: '−'; }
+
+.visitor-share-panel iframe {
+  display: block;
+  width: 100%;
+  height: 620px;
+  margin-top: 0.75rem;
+  border: 1px solid var(--border-light);
+  border-radius: var(--card-radius);
+  background: var(--bg-card);
+}
+
+/* ============================================
    Visitor Map — SVG 世界地图
    ============================================ */
 .visitor-map-card {
