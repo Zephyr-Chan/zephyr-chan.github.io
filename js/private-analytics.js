@@ -19,7 +19,7 @@
  */
 window.PRIVATE_ANALYTICS = {
   provider: 'umami',       // 'umami' | 'cloudflare' | ''（留空表示关闭）
-  umamiWebsiteId: '',      // ← 在这里填 Umami Website ID (UUID)
+  umamiWebsiteId: '0b800897-ce19-4f98-98f0-2a28d75bc088',
   umamiScriptUrl: 'https://cloud.umami.is/script.js',
   cloudflareToken: '',     // ← 或在这里填 Cloudflare token
 };
